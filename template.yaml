@@ -635,7 +635,44 @@ Resources:
             Path: /upload/from-url
             Method: POST
 
+  # Import a video from a direct file link (video_import/handler.py). Deliberately NOT on UploadApi: it fetches
+  # whatever URL it is given, up to MaxVideoUploadBytes, so only stripe-link's signed-in upload proxy may
+  # invoke it (that function's role is granted lambda:InvokeFunction on this name). It writes into the
+  # SOURCE bucket like a browser upload, so ImageProcessorFunction publishes the result unchanged.
+  # Python with only boto3 (in the runtime), so `sam deploy` packages this folder as-is: no build step,
+  # nothing near src/node_modules/sharp.
+  VideoImportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: image-processing-video-import
+      CodeUri: video_import/
+      Handler: handler.handler
+      Runtime: python3.12
+      Timeout: 900
+      MemorySize: 1024
+      Environment:
+        Variables:
+          SOURCE_BUCKET: !Ref SourceBucket
+          PHOTOS_TABLE: !Ref PhotosTable
+          DEFAULT_TARGET_BUCKET: !Ref TargetBucketName
+          MAX_BYTES: !Ref MaxVideoUploadBytes
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [s3:PutObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
+              Resource: !Sub "arn:aws:s3:::${SourceBucket}/*"
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt PhotosTable.Arn
+            # "start" hands the download to itself asynchronously so the caller gets an id at once.
+            - Effect: Allow
+              Action: [lambda:InvokeFunction]
+              Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:image-processing-video-import"
+
 Outputs:
+  VideoImportFunctionArn:
+    Description: Invoked by stripe-link's upload proxy to import a video from a direct link
+    Value: !GetAtt VideoImportFunction.Arn
   SourceBucketNameOutput:
     Description: Actual source bucket name created by this stack
     Value: !Ref SourceBucket
